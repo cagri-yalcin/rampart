@@ -29,7 +29,7 @@ param(
     [switch] $List
 )
 
-$RampartVersion = '0.1.1'
+$RampartVersion = '0.1.2'
 $Policies = 'SOFTWARE\Policies\Microsoft'
 $Lsa = 'SYSTEM\CurrentControlSet\Control\Lsa'
 $Uac = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
@@ -216,6 +216,8 @@ function Join-Some([object[]] $Items, [int] $Max = 5) {
 # ---------------------------------------------------------------- the checks
 
 function Get-Checks {
+    # Fixes that may have to create a registry key use "reg add". New-Item -Force would
+    # empty a key that exists, and with it settings that somebody else made.
     # ---- network
     @{
         Id = 'NET-001'; Severity = 'high'; Title = 'The firewall is on for every network type'
@@ -249,10 +251,7 @@ function Get-Checks {
     @{
         Id = 'NET-005'; Severity = 'medium'; Title = 'Name lookup by asking the neighbours (LLMNR) is off'
         Why = 'When a name is mistyped, Windows asks the whole network. Tools such as Responder answer and collect the password hash.'
-        Fix = @(
-            "New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' -Force | Out-Null"
-            "Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' EnableMulticast 0 -Type DWord"
-        )
+        Fix = 'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient" /v EnableMulticast /t REG_DWORD /d 0 /f'
         Check = {
             $v = Get-Reg "$Policies\Windows NT\DNSClient" 'EnableMulticast'
             if ($v -eq 0 -and $null -ne $v) { Pass 'EnableMulticast is 0' } else { Fail "EnableMulticast is $(Format-Value $v); Windows then uses LLMNR" }
@@ -447,10 +446,7 @@ function Get-Checks {
     @{
         Id = 'LOG-001'; Severity = 'low'; Title = 'PowerShell commands are recorded'
         Why = 'Many attacks run in PowerShell. Without this record there is nothing to look at afterwards.'
-        Fix = @(
-            "New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' -Force | Out-Null"
-            "Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' EnableScriptBlockLogging 1 -Type DWord"
-        )
+        Fix = 'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" /v EnableScriptBlockLogging /t REG_DWORD /d 1 /f'
         Check = {
             $v = Get-Reg "$Policies\Windows\PowerShell\ScriptBlockLogging" 'EnableScriptBlockLogging'
             if ($v -eq 1) { Pass 'EnableScriptBlockLogging is 1' } else { Fail "EnableScriptBlockLogging is $(Format-Value $v)" }
@@ -487,8 +483,8 @@ function Get-Checks {
         Id = 'SYS-001'; Severity = 'high'; Title = 'Installers do not get administrator rights by themselves'
         Why = 'With AlwaysInstallElevated any user can write an installer and become administrator with it.'
         Fix = @(
-            "Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer' AlwaysInstallElevated 0 -Type DWord"
-            "Set-ItemProperty 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\Installer' AlwaysInstallElevated 0 -Type DWord"
+            'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer" /v AlwaysInstallElevated /t REG_DWORD /d 0 /f'
+            'reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\Installer" /v AlwaysInstallElevated /t REG_DWORD /d 0 /f'
         )
         Check = {
             # Works only when both are set, and a user can set the second one alone.
@@ -595,10 +591,7 @@ function Get-Checks {
     @{
         Id = 'SYS-008'; Severity = 'low'; Title = 'USB sticks and discs do not start programs by themselves'
         Why = 'Nothing should run just because something was plugged in.'
-        Fix = @(
-            "New-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Force -ErrorAction SilentlyContinue | Out-Null"
-            "Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoDriveTypeAutoRun 255 -Type DWord"
-        )
+        Fix = 'reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDriveTypeAutoRun /t REG_DWORD /d 255 /f'
         Check = {
             $v = Get-Reg 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'NoDriveTypeAutoRun'
             if ($v -eq 255) { Pass 'NoDriveTypeAutoRun is 255 (all drives)' } else { Fail "NoDriveTypeAutoRun is $(Format-Value $v)" }

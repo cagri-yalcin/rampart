@@ -254,6 +254,7 @@ Test 'every fix is valid PowerShell' {
         $errors = $null
         $null = [Management.Automation.Language.Parser]::ParseInput(($c.Fix -join "`n"), [ref] $null, [ref] $errors)
         Same 0 @($errors).Count "$($c.Id): $($errors | Select-Object -First 1)"
+        Yes (($c.Fix -join ' ') -notmatch 'New-Item') "$($c.Id): New-Item -Force empties an existing key"
     }
 }
 Test 'Rampart calls nothing that could change the computer' {

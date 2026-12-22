@@ -69,7 +69,7 @@ PowerShell 5.1 and PowerShell 7. For 27 of the 33 checks the
 
 1. breaks the setting,
 2. expects Rampart to notice,
-3. runs **the fix that Rampart itself suggests**,
+3. runs **the fix that Rampart itself suggests** and makes sure nothing next to it changed,
 4. expects the check to pass.
 
 Six could not be tried on those machines and are covered with invented computers only:

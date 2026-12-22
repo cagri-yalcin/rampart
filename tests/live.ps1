@@ -95,7 +95,15 @@ foreach ($id in $cases.Keys) {
         $fix = $broken.Fix -join "`n"
         if ($case.Replace) { foreach ($k in $case.Replace.Keys) { $fix = $fix.Replace($k, $case.Replace[$k]) } }
         if ($case.Each) { $fix = $fix.Replace("'PATH'", "'$($case.Each[0])'").Replace("'EXTENSION'", "'$($case.Each[1])'") }
+        # A fix may change its own value only. A neighbour is put into every registry key it
+        # touches and has to be there afterwards.
+        $keys = @([regex]::Matches($fix, '(HKLM|HKCU):?(\\[^"'']+)') | ForEach-Object { "$($_.Groups[1].Value):$($_.Groups[2].Value)" } | Sort-Object -Unique)
+        foreach ($k in $keys) { Set-Value $k RampartNeighbour 7 }
         $null = & ([scriptblock]::Create($fix))
+        foreach ($k in $keys) {
+            if ((Get-ItemProperty $k).RampartNeighbour -ne 7) { throw "the suggested fix deleted other values in $k" }
+            Remove-Value $k RampartNeighbour
+        }
         if ($case.Wait) { Start-Sleep 8 }
         $fixed = Look $id
         if (Test-Wrong $fixed $case) { throw "the suggested fix did not help: $($fixed.State), $($fixed.Evidence)" }

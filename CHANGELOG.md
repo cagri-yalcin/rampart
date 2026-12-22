@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 (2026-12-22)
+
+Fixed: three suggested commands (LLMNR, PowerShell logging, AutoRun) created their registry
+key with `New-Item -Force`. If the key was already there, that deleted every other value in
+it. They now change their own value only, and the live test checks this for every fix.
+
+
 ## 0.1.1 (2026-12-22)
 
 Fixed, after the first run on a real Windows 11:
