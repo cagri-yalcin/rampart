@@ -49,7 +49,7 @@ function Get-FirewallState { $script:pc.Firewall }
 function Get-SmbServer { $script:pc.Server }
 function Get-SmbClient { $script:pc.SmbClient }
 function Get-Accounts { $script:pc.Accounts }
-function Get-Defender { if ($script:pc.Defender) { $script:pc.Defender } else { throw 'not installed' } }
+function Get-Defender { if ($script:pc.Defender) { $script:pc.Defender } elseif ($script:pc.DefenderDenied) { throw 'Access denied' } else { Get-CommandThatDoesNotExist } }
 function Get-DefenderSettings { $script:pc.Settings }
 function Get-OtherAntivirus { $script:pc.OtherAntivirus }
 function Get-Services { $script:pc.Services }
@@ -160,7 +160,9 @@ Test 'antivirus: off, foreign or missing are three answers' {
     $script:pc.Defender.RealTimeProtectionEnabled = $false; Expect 'DEF-001' 'fail' 'off'
     $script:pc.Defender = $null; Expect 'DEF-001' 'fail' 'no active antivirus'
     Expect 'DEF-002' 'n/a'; Expect 'DEF-003' 'n/a'; Expect 'DEF-004' 'n/a'
-    $script:pc.OtherAntivirus = 'Falcon'; Expect 'DEF-001' 'unknown' 'Falcon'
+    $script:pc.DefenderDenied = $true
+    foreach ($id in 'DEF-001', 'DEF-002', 'DEF-003', 'DEF-004') { Expect $id 'unknown' 'Access denied' }
+    $script:pc.OtherAntivirus = 'Falcon'; Expect 'DEF-001' 'unknown' 'Falcon'; Expect 'DEF-002' 'n/a'
 }
 Test 'antivirus age, including "never"' {
     foreach ($case in @(7, 'pass'), @(8, 'fail'), @(65535, 'fail'), @(4294967295, 'fail')) { $script:pc.Defender.AntivirusSignatureAge = $case[0]; Expect 'DEF-002' $case[1] }

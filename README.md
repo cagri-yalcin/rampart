@@ -76,19 +76,25 @@ Six could not be tried on those machines and are covered with invented computers
 SMB 1 (not installed there), the built-in Administrator, the age of Defender's knowledge,
 tamper protection, BitLocker and Secure Boot.
 
-This test paid off on its first run. The suggested fix for open service programs did
+Then an ordinary user runs Rampart on the same machine: some answers may be missing, but
+none may differ from the administrator's.
+
+These tests paid off on their first runs. The suggested fix for open service programs did
 nothing when the rights came from the folder above, and a computer without any update
-record was said to be "155,583 days" behind.
+record was said to be "155,583 days" behind. The first run on somebody's own Windows 11, without
+administrator rights, reported BitLocker as *off* when Rampart had only been refused an
+answer; the ordinary-user test exists because of that, and found the same mistake in the
+Defender checks at once.
 
 **Read-only is tested too:** a test reads Rampart's own code and fails if it calls any
-command that is not on a short list of reading ones. 32 tests with invented computers run
+command that is not on a short list of reading ones. 33 tests with invented computers run
 on Windows and Linux.
 
 ## What it does not do
 
-- It has not been tried on Windows 10 or 11 by the automatic tests, because GitHub offers
-  Windows Server only. The settings are the same ones, but BitLocker and other antivirus
-  products are asked for on those systems only.
+- The automatic tests do not cover Windows 10 or 11, because GitHub offers Windows Server
+  only. It has been run by hand on Windows 11 Home (Turkish). BitLocker and other
+  antivirus products are asked for on those systems only.
 - It checks settings, not whether the computer has already been broken into.
 - It is not a CIS or Microsoft baseline. It looks at the settings that attacks use most;
   a company with rules to follow needs the full baseline.

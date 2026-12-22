@@ -169,8 +169,13 @@ function Get-PolicyOr([string] $PolicyPath, [string] $Path, [string] $Name) {
 }
 
 function Get-ActiveDefender {
-    # Nothing when another antivirus is in charge or Defender is not installed.
-    try { $s = Get-Defender } catch { return }
+    # Nothing when another antivirus is in charge or Defender is not installed. Not being
+    # allowed to ask is neither, so that error goes on to the caller.
+    try { $s = Get-Defender }
+    catch {
+        if ($_.FullyQualifiedErrorId -eq 'CommandNotFoundException' -or @(Get-OtherAntivirus)) { return }
+        throw
+    }
     if ($s -and $s.AntivirusEnabled) { $s }
 }
 
