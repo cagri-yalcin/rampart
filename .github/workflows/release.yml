@@ -1,0 +1,20 @@
+name: release
+
+# Attaches the script itself to a published release, with its checksum.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sha256sum Rampart.ps1 > Rampart.ps1.sha256
+      - run: gh release upload "$TAG" Rampart.ps1 Rampart.ps1.sha256 --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
