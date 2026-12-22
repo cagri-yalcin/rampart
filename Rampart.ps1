@@ -29,7 +29,7 @@ param(
     [switch] $List
 )
 
-$RampartVersion = '0.1.0'
+$RampartVersion = '0.1.1'
 $Policies = 'SOFTWARE\Policies\Microsoft'
 $Lsa = 'SYSTEM\CurrentControlSet\Control\Lsa'
 $Uac = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
@@ -64,35 +64,40 @@ function Test-Admin {
     (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# Commands that live in modules do not see this script's $ErrorActionPreference. Without
+# -ErrorAction Stop, "access denied" only prints an error and returns nothing, and nothing
+# looks like "off" or like "no problem found". The tests insist on it for every command.
+
 function Get-SystemInfo {
-    $os = Get-CimInstance Win32_OperatingSystem
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
     [pscustomobject]@{ Name = $os.Caption.Trim(); Build = [int] $os.BuildNumber; Client = $os.ProductType -eq 1; DomainController = $os.ProductType -eq 2 }
 }
 
-function Get-FirewallState { Get-NetFirewallProfile -PolicyStore ActiveStore | Select-Object Name, @{ n = 'On'; e = { "$($_.Enabled)" -eq 'True' } } }
-function Get-SmbServer { Get-SmbServerConfiguration }
-function Get-SmbClient { Get-SmbClientConfiguration }
-function Get-Accounts { Get-LocalUser | Select-Object Name, Enabled, PasswordRequired, @{ n = 'Sid'; e = { $_.SID.Value } } }
-function Get-Defender { Get-MpComputerStatus }
-function Get-DefenderSettings { Get-MpPreference }
+function Get-FirewallState { Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop | Select-Object Name, @{ n = 'On'; e = { "$($_.Enabled)" -eq 'True' } } }
+function Get-SmbServer { Get-SmbServerConfiguration -ErrorAction Stop }
+function Get-SmbClient { Get-SmbClientConfiguration -ErrorAction Stop }
+function Get-Accounts { Get-LocalUser -ErrorAction Stop | Select-Object Name, Enabled, PasswordRequired, PasswordLastSet, @{ n = 'Sid'; e = { $_.SID.Value } }, @{ n = 'Online'; e = { "$($_.PrincipalSource)" -eq 'MicrosoftAccount' } } }
+function Get-Defender { Get-MpComputerStatus -ErrorAction Stop }
+function Get-DefenderSettings { Get-MpPreference -ErrorAction Stop }
 function Get-OtherAntivirus {
-    # Security Center exists on Windows 10 and 11 only.
-    Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue |
-        Where-Object { $_.displayName -notmatch 'Defender' } | ForEach-Object displayName
+    # Security Center exists on Windows 10 and 11 only; elsewhere there is nothing to ask.
+    try { $all = Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop } catch { return }
+    $all | Where-Object { $_.displayName -notmatch 'Defender' } | ForEach-Object displayName
 }
-function Get-Services { Get-CimInstance Win32_Service | Select-Object Name, PathName, StartName }
-function Get-SecurityLogSize { (Get-WinEvent -ListLog Security).MaximumSizeInBytes }
-function Get-SystemDriveProtection { "$((Get-BitLockerVolume -MountPoint $env:SystemDrive).ProtectionStatus)" }
-function Get-SecureBoot { Confirm-SecureBootUEFI }
-function Get-LastUpdate { (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastInstallationSuccessDate }
+function Get-Services { Get-CimInstance Win32_Service -ErrorAction Stop | Select-Object Name, PathName, StartName }
+function Get-SecurityLogSize { (Get-WinEvent -ListLog Security -ErrorAction Stop).MaximumSizeInBytes }
+function Get-SystemDriveProtection { "$((Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop).ProtectionStatus)" }
+function Get-SecureBoot { Confirm-SecureBootUEFI -ErrorAction Stop }
+function Get-LastUpdate { (New-Object -ComObject Microsoft.Update.AutoUpdate -ErrorAction Stop).Results.LastInstallationSuccessDate }
 function Get-MachinePath { [Environment]::GetEnvironmentVariable('Path', 'Machine') }
 function Test-Folder([string] $Path) { Test-Path -LiteralPath $Path -PathType Container }
 
 function Get-RemoteDesktopSources {
     # The built-in "Remote Desktop" rules, by their language-independent group name.
-    Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
-        Where-Object { "$($_.Enabled)" -eq 'True' -and "$($_.Direction)" -eq 'Inbound' -and "$($_.Action)" -eq 'Allow' } |
-        ForEach-Object { ($_ | Get-NetFirewallAddressFilter).RemoteAddress }
+    try { $rules = Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' -PolicyStore ActiveStore -ErrorAction Stop }
+    catch { if ("$($_.CategoryInfo.Category)" -eq 'ObjectNotFound') { return }; throw }
+    $rules | Where-Object { "$($_.Enabled)" -eq 'True' -and "$($_.Direction)" -eq 'Inbound' -and "$($_.Action)" -eq 'Allow' } |
+        ForEach-Object { ($_ | Get-NetFirewallAddressFilter -ErrorAction Stop).RemoteAddress }
 }
 
 function Get-WritableBy([string] $Path) {
@@ -105,7 +110,7 @@ function Get-WritableBy([string] $Path) {
     # that in C:\ on every Windows, and nobody can plant a program with it.
     if (-not (Test-Folder $Path)) { $changes = $changes -bor 0x4 }
     $allowed = @{}; $denied = @{}
-    foreach ($rule in (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    foreach ($rule in (Get-Acl -LiteralPath $Path -ErrorAction Stop).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         $sid = $rule.IdentityReference.Value
         if (-not $ordinary.ContainsKey($sid)) { continue }
         if ("$($rule.PropagationFlags)" -match 'InheritOnly') { continue }   # about children, not this object
@@ -147,6 +152,12 @@ function Get-LockoutThreshold { Initialize-Native; [int] [Rampart.Native]::Locko
 function Get-AuditSetting([string] $Subcategory) { Initialize-Native; [int] [Rampart.Native]::AuditSetting($Subcategory) }
 
 # ---------------------------------------------------------------- helpers for checks
+
+function Test-Setting($Object, [string] $Name) {
+    # True or false, and an error instead of a guess when there is no answer.
+    if ($null -eq $Object -or $null -eq $Object.$Name) { throw "Windows gave no value for $Name" }
+    [bool] $Object.$Name
+}
 
 function Format-Value($Value) { if ($null -eq $Value) { 'not set' } else { "$Value" } }
 
@@ -206,7 +217,9 @@ function Get-Checks {
         Why = 'Without it, every service on this computer can be reached by every computer on the same network.'
         Fix = 'Set-NetFirewallProfile -All -Enabled True'
         Check = {
-            $off = @(Get-FirewallState | Where-Object { -not $_.On } | ForEach-Object Name)
+            $profiles = @(Get-FirewallState)
+            if ($profiles.Count -lt 3) { return Unknown "Windows described $($profiles.Count) of 3 network types" }
+            $off = @($profiles | Where-Object { -not $_.On } | ForEach-Object Name)
             if ($off) { Fail "off for: $($off -join ', ')" } else { Pass 'on for domain, private and public networks' }
         }
     }
@@ -214,19 +227,19 @@ function Get-Checks {
         Id = 'NET-002'; Severity = 'high'; Title = 'Old file sharing (SMB 1) is off'
         Why = 'SMB 1 is the version WannaCry spread through. Hardly anything but very old devices still needs it.'
         Fix = 'Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force'
-        Check = { if ((Get-SmbServer).EnableSMB1Protocol) { Fail 'EnableSMB1Protocol is True' } else { Pass 'EnableSMB1Protocol is False' } }
+        Check = { if (Test-Setting (Get-SmbServer) EnableSMB1Protocol) { Fail 'EnableSMB1Protocol is True' } else { Pass 'EnableSMB1Protocol is False' } }
     }
     @{
         Id = 'NET-003'; Severity = 'medium'; Title = 'File sharing requires signed messages'
         Why = 'Without signing, someone on the network can pass a login on to this computer and use it as their own (SMB relay).'
         Fix = 'Set-SmbServerConfiguration -RequireSecuritySignature $true -Force'
-        Check = { if ((Get-SmbServer).RequireSecuritySignature) { Pass 'server side: required' } else { Fail 'server side: RequireSecuritySignature is False' } }
+        Check = { if (Test-Setting (Get-SmbServer) RequireSecuritySignature) { Pass 'server side: required' } else { Fail 'server side: RequireSecuritySignature is False' } }
     }
     @{
         Id = 'NET-004'; Severity = 'medium'; Title = 'No guest logins to file servers'
         Why = 'A guest login checks neither side, so a fake server can hand out changed files.'
         Fix = 'Set-SmbClientConfiguration -EnableInsecureGuestLogons $false -Force'
-        Check = { if ((Get-SmbClient).EnableInsecureGuestLogons) { Fail 'EnableInsecureGuestLogons is True' } else { Pass 'EnableInsecureGuestLogons is False' } }
+        Check = { if (Test-Setting (Get-SmbClient) EnableInsecureGuestLogons) { Fail 'EnableInsecureGuestLogons is True' } else { Pass 'EnableInsecureGuestLogons is False' } }
     }
     @{
         Id = 'NET-005'; Severity = 'medium'; Title = 'Name lookup by asking the neighbours (LLMNR) is off'
@@ -282,8 +295,17 @@ function Get-Checks {
         Why = 'Such an account may have an empty password, and nothing would complain.'
         Fix = 'net user "NAME" /passwordreq:yes   # then give the account a password'
         Check = {
-            $open = @(Get-Accounts | Where-Object { $_.Enabled -and -not $_.PasswordRequired } | ForEach-Object Name)
-            if ($open) { Fail "no password required: $($open -join ', ')" } else { Pass 'a password is required for all active accounts' }
+            $accounts = @(Get-Accounts)
+            if (-not $accounts) { return Unknown 'Windows listed no accounts' }
+            $open = @($accounts | Where-Object { $_.Enabled -and -not $_.PasswordRequired })
+            # For an account that signs in with Microsoft the password is kept, and required, there.
+            $local = @($open | Where-Object { -not $_.Online } | ForEach-Object {
+                    $set = if ($_.PasswordLastSet) { "has one since $($_.PasswordLastSet.ToString('yyyy-MM-dd'))" } else { 'never had one' }
+                    "$($_.Name) ($set)"
+                })
+            if ($local) { Fail "allowed to have no password: $($local -join ', ')" }
+            elseif ($open) { Pass "required everywhere; $(@($open | ForEach-Object Name) -join ', ') signs in with a Microsoft account" }
+            else { Pass 'a password is required for all active accounts' }
         }
     }
     @{
@@ -476,7 +498,9 @@ function Get-Checks {
         Fix = @('icacls "FILE" /inheritance:d', 'icacls "FILE" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 *S-1-5-4', 'icacls "FILE" /grant "*S-1-5-32-545:(RX)"   # users may still start it')
         Check = {
             $bad = @(); $unread = 0; $seen = @{}
-            foreach ($s in Get-Services) {
+            $services = @(Get-Services)
+            if (-not $services) { return Unknown 'Windows listed no services' }
+            foreach ($s in $services) {
                 $program = Get-ProgramPath $s.PathName
                 if (-not $program -or $seen[$program]) { continue }
                 $seen[$program] = $true
@@ -494,7 +518,9 @@ function Get-Checks {
         Fix = "Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\NAME' ImagePath '`"FULL PATH`"'"
         Check = {
             $bad = @(); $harmless = 0
-            foreach ($s in Get-Services) {
+            $services = @(Get-Services)
+            if (-not $services) { return Unknown 'Windows listed no services' }
+            foreach ($s in $services) {
                 $candidates = @(Get-UnquotedCandidates $s.PathName)
                 if (-not $candidates) { continue }
                 $open = $candidates | Where-Object {
@@ -528,7 +554,11 @@ function Get-Checks {
         Fix = '# By hand: Settings > Privacy & security > Device encryption, or "Manage BitLocker". Store the recovery key elsewhere first.'
         Check = {
             if (-not (Get-SystemInfo).Client) { return NotApplicable 'a server; usually protected by the place it stands in' }
-            if ((Get-SystemDriveProtection) -in 'On', '1') { Pass 'BitLocker protection is on' } else { Fail 'BitLocker protection is off' }
+            switch (Get-SystemDriveProtection) {
+                { $_ -in 'On', '1' } { Pass 'BitLocker protection is on'; break }
+                { $_ -in 'Off', '0' } { Fail 'BitLocker protection is off'; break }
+                default { Unknown "Windows does not say whether BitLocker is on (answer: '$_')" }
+            }
         }
     }
     @{

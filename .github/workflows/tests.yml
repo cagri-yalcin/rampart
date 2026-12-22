@@ -26,6 +26,9 @@ jobs:
       - name: Audit this runner as it is
         run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File Rampart.ps1 -All -Out report
         shell: cmd
+      - name: An ordinary user gets fewer answers, never different ones
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/ordinary-user.ps1
+        shell: cmd
       - name: Break, notice, fix, for every check that can be tried
         run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/live.ps1
         shell: cmd

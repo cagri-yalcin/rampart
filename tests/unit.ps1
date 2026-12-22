@@ -31,9 +31,9 @@ function Reset-Computer {
         Server = [pscustomobject]@{ EnableSMB1Protocol = $false; RequireSecuritySignature = $true }
         SmbClient = [pscustomobject]@{ EnableInsecureGuestLogons = $false }
         Accounts = @(
-            [pscustomobject]@{ Name = 'Yönetici'; Enabled = $false; PasswordRequired = $true; Sid = 'S-1-5-21-1-2-3-500' }
-            [pscustomobject]@{ Name = 'Konuk'; Enabled = $false; PasswordRequired = $false; Sid = 'S-1-5-21-1-2-3-501' }
-            [pscustomobject]@{ Name = 'ayse'; Enabled = $true; PasswordRequired = $true; Sid = 'S-1-5-21-1-2-3-1001' }
+            [pscustomobject]@{ Name = 'Yönetici'; Enabled = $false; PasswordRequired = $true; Sid = 'S-1-5-21-1-2-3-500'; Online = $false; PasswordLastSet = [datetime] '2025-03-01' }
+            [pscustomobject]@{ Name = 'Konuk'; Enabled = $false; PasswordRequired = $false; Sid = 'S-1-5-21-1-2-3-501'; Online = $false; PasswordLastSet = [datetime] '2025-03-01' }
+            [pscustomobject]@{ Name = 'ayse'; Enabled = $true; PasswordRequired = $true; Sid = 'S-1-5-21-1-2-3-1001'; Online = $false; PasswordLastSet = [datetime] '2025-03-01' }
         )
         Defender = [pscustomobject]@{ AntivirusEnabled = $true; RealTimeProtectionEnabled = $true; AntivirusSignatureAge = 1; IsTamperProtected = $true }
         Settings = [pscustomobject]@{ ExclusionPath = $null; ExclusionExtension = $null }
@@ -98,6 +98,16 @@ Test 'a value that is not set counts as what Windows does then' {
     Expect 'CRED-003' 'pass' 'not set'
     Expect 'SYS-001' 'pass' 'not set'
 }
+Test 'no answer from Windows is neither good nor bad news' {
+    # Found by the first run on a real Windows 11: without administrator rights the
+    # BitLocker command returned nothing, and nothing was reported as "off".
+    $script:pc.BitLocker = ''; Expect 'SYS-005' 'unknown'
+    $script:pc.Firewall = @(); Expect 'NET-001' 'unknown'
+    $script:pc.Server = $null; Expect 'NET-002' 'unknown'; Expect 'NET-003' 'unknown'
+    $script:pc.SmbClient = $null; Expect 'NET-004' 'unknown'
+    $script:pc.Accounts = @(); Expect 'ACC-002' 'unknown'
+    $script:pc.Services = @(); Expect 'SYS-002' 'unknown'; Expect 'SYS-003' 'unknown'
+}
 Test 'one firewall profile off is enough' { $script:pc.Firewall[2].On = $false; Expect 'NET-001' 'fail' 'Public' }
 Test 'file sharing settings' {
     $script:pc.Server.EnableSMB1Protocol = $true; Expect 'NET-002' 'fail'
@@ -124,7 +134,9 @@ Test 'accounts are recognised by number, not by their translated names' {
 }
 Test 'only active accounts need a password' {
     Expect 'ACC-002' 'pass'
-    $script:pc.Accounts[2].PasswordRequired = $false; Expect 'ACC-002' 'fail' 'ayse'
+    $script:pc.Accounts[2].PasswordRequired = $false; Expect 'ACC-002' 'fail' 'ayse (has one since 2025-03-01)'
+    $script:pc.Accounts[2].PasswordLastSet = $null; Expect 'ACC-002' 'fail' 'ayse (never had one)'
+    $script:pc.Accounts[2].Online = $true; Expect 'ACC-002' 'pass' 'Microsoft account'
 }
 Test 'password rules' {
     foreach ($case in @(0, 'fail'), @(11, 'fail'), @(10, 'pass'), @(3, 'pass')) { $script:pc.Lockout = $case[0]; Expect 'ACC-004' $case[1] }
@@ -217,7 +229,7 @@ Test 'the score weighs severity and ignores what was not checked' {
 }
 
 function Get-Sample {
-    $script:pc.Accounts += [pscustomobject]@{ Name = "x<script>alert(1)</script>$([char]27)[2J`nRemove-Item C:\ -Recurse"; Enabled = $true; PasswordRequired = $false; Sid = 'S-1-5-21-1-2-3-1002' }
+    $script:pc.Accounts += [pscustomobject]@{ Name = "x<script>alert(1)</script>$([char]27)[2J`nRemove-Item C:\ -Recurse"; Enabled = $true; PasswordRequired = $false; Sid = 'S-1-5-21-1-2-3-1002'; Online = $false; PasswordLastSet = [datetime] '2025-03-01' }
     $script:pc.LogSize = 20MB
     $r = @(Invoke-Checks (Get-Checks))
     @{ Results = $r; Report = [pscustomobject]@{ Computer = 'PC'; System = 'Windows'; Time = 'now'; Administrator = $true; Score = 50; Results = $r } }
@@ -253,6 +265,10 @@ Test 'Rampart calls nothing that could change the computer' {
     $used = $ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ } | Sort-Object -Unique
     Yes ($used.Count -gt 30) 'commands found'
     Same '' (($used | Where-Object { $_ -notin $harmless -and $_ -notin $own }) -join ', ') 'unexpected commands'
+    # Commands from modules must stop at an error instead of returning nothing.
+    $loose = $ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) |
+        Where-Object { $_.GetCommandName() -match '^(Get|Confirm)-' -and $_.GetCommandName() -notin $own -and $_.GetCommandName() -ne 'Get-Date' -and $_.Extent.Text -notmatch '-ErrorAction Stop' }
+    Same '' (($loose | ForEach-Object { $_.Extent.Text }) -join ', ') 'commands without -ErrorAction Stop'
     # Commands called through a variable have no name; only the checks themselves are.
     $unnamed = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | Where-Object { -not $_.GetCommandName() } | ForEach-Object { $_.Extent.Text })
     Same '& $c.Check' ($unnamed -join ', ')
