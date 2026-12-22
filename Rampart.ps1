@@ -472,7 +472,8 @@ function Get-Checks {
     @{
         Id = 'SYS-002'; Severity = 'high'; Title = 'Ordinary users cannot replace the program of a service'
         Why = 'Services usually run with full rights. Whoever can overwrite the file gets those rights.'
-        Fix = 'icacls "FILE" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 *S-1-5-4   # then check that the service still starts'
+        # Rights that come from the folder above cannot be removed before they are turned into own ones.
+        Fix = @('icacls "FILE" /inheritance:d', 'icacls "FILE" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 *S-1-5-4', 'icacls "FILE" /grant "*S-1-5-32-545:(RX)"   # users may still start it')
         Check = {
             $bad = @(); $unread = 0; $seen = @{}
             foreach ($s in Get-Services) {
@@ -508,7 +509,7 @@ function Get-Checks {
     @{
         Id = 'SYS-004'; Severity = 'medium'; Title = 'Ordinary users cannot add programs to the shared search path'
         Why = 'Windows looks for commands and libraries there. A file placed in such a folder may be started by an administrator or a service.'
-        Fix = 'icacls "FOLDER" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 *S-1-5-4   # or take the folder out of the PATH'
+        Fix = @('icacls "FOLDER" /inheritance:d', 'icacls "FOLDER" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 *S-1-5-4', 'icacls "FOLDER" /grant "*S-1-5-32-545:(OI)(CI)(RX)"   # or take the folder out of the PATH')
         Check = {
             $bad = @(); $n = 0; $unread = 0
             foreach ($folder in ((Get-MachinePath) -split ';' | Where-Object { $_ } | Select-Object -Unique)) {
@@ -549,7 +550,8 @@ function Get-Checks {
         Check = {
             if ((Get-Reg "$Policies\Windows\WindowsUpdate\AU" 'NoAutoUpdate') -eq 1) { return Fail 'automatic updates are turned off by policy (NoAutoUpdate is 1)' }
             $last = Get-LastUpdate
-            if (-not $last) { return Unknown 'automatic updates are not turned off, but Windows does not say when it last installed one' }
+            # "Never" arrives as 1601-01-01, the first day Windows can count.
+            if (-not $last -or $last.Year -lt 2000) { return Unknown 'automatic updates are not turned off, but Windows does not say when it last installed one' }
             $days = [math]::Floor(((Get-Date).ToUniversalTime() - $last).TotalDays)
             $when = $last.ToString('yyyy-MM-dd')
             if ($days -gt 45) { Fail "last installed on $when, $days days ago" } else { Pass "last installed on $when" }
@@ -617,7 +619,7 @@ function Format-Safe([string] $Text) {
     -join ($Text.ToCharArray() | ForEach-Object { if ([char]::IsControl($_) -or [char]::GetUnicodeCategory($_) -in 'Format', 'LineSeparator', 'ParagraphSeparator') { '\u{0:x4}' -f [int] $_ } else { $_ } })
 }
 
-function ConvertTo-Html([string] $Text) { [Net.WebUtility]::HtmlEncode((Format-Safe $Text)) }
+function ConvertTo-SafeHtml([string] $Text) { [Net.WebUtility]::HtmlEncode((Format-Safe $Text)) }
 
 function Get-Counts([object[]] $Results) {
     $n = @{ pass = 0; fail = 0; unknown = 0; 'n/a' = 0 }
@@ -625,7 +627,7 @@ function Get-Counts([object[]] $Results) {
     "$($n.fail) to fix, $($n.pass) fine, $($n.unknown) not checked, $($n.'n/a') not applicable"
 }
 
-function Sort-Results([object[]] $Results) {
+function Get-Sorted([object[]] $Results) {
     $order = @{ fail = 0; unknown = 1; pass = 2; 'n/a' = 3 }
     $Results | Sort-Object @{ e = { $order[$_.State] } }, @{ e = { -$SeverityWeight[$_.Severity] } }, Id
 }
@@ -634,7 +636,7 @@ function Write-TextReport([object[]] $Results, $Report, [bool] $Everything) {
     $color = @{ fail = 'Red'; unknown = 'Yellow'; pass = 'Green'; 'n/a' = 'DarkGray' }
     Write-Host "Rampart $RampartVersion - $(Format-Safe $Report.System) ($(Format-Safe $Report.Computer))`n"
     if (-not $Report.Administrator) { Write-Host "Not running as administrator: some checks cannot be decided.`n" -ForegroundColor Yellow }
-    foreach ($r in Sort-Results $Results) {
+    foreach ($r in Get-Sorted $Results) {
         if (-not $Everything -and $r.State -in 'pass', 'n/a') { continue }
         Write-Host ('{0,-8}' -f $r.State.ToUpperInvariant()) -ForegroundColor $color[$r.State] -NoNewline
         Write-Host (' {0,-7} {1,-9} {2}' -f $r.Severity, $r.Id, $r.Title)
@@ -647,7 +649,7 @@ function Write-TextReport([object[]] $Results, $Report, [bool] $Everything) {
 function Get-FixScript([object[]] $Results) {
     '# Written by Rampart. Every command is commented out: read it, decide, then remove the #.'
     '# Run in a PowerShell window opened as administrator. Keep a second administrator login open.'
-    foreach ($r in Sort-Results $Results | Where-Object State -eq 'fail') {
+    foreach ($r in Get-Sorted $Results | Where-Object State -eq 'fail') {
         ''
         "# $($r.Id) ($($r.Severity)): $($r.Title)"
         "#   now: $(Format-Safe $r.Evidence)"
@@ -658,13 +660,13 @@ function Get-FixScript([object[]] $Results) {
 function Get-HtmlReport([object[]] $Results, $Report) {
     $names = @{ fail = 'To fix'; unknown = 'Could not be checked'; pass = 'Fine'; 'n/a' = 'Does not apply here' }
     $sections = foreach ($state in 'fail', 'unknown', 'pass', 'n/a') {
-        $group = @(Sort-Results $Results | Where-Object State -eq $state)
+        $group = @(Get-Sorted $Results | Where-Object State -eq $state)
         if (-not $group) { continue }
         "<h2>$($names[$state]) ($($group.Count))</h2>"
         foreach ($r in $group) {
             $open = if ($state -eq 'fail' -and $r.Severity -eq 'high') { ' open' } else { '' }
-            $fix = if ($state -eq 'fail') { "<p>To change it:</p><pre>$(ConvertTo-HtmlLines $r.Fix)</pre>" } else { '' }
-            "<details class='$($state -replace '\W', '')'$open><summary><b>$(ConvertTo-Html $r.Title)</b> <span class='$($r.Severity)'>$($r.Severity)</span> <small>$($r.Id)</small><br><span class='evidence'>$(ConvertTo-Html $r.Evidence)</span></summary><p>$(ConvertTo-Html $r.Why)</p>$fix</details>"
+            $fix = if ($state -eq 'fail') { "<p>To change it:</p><pre>$(ConvertTo-SafeHtmlLines $r.Fix)</pre>" } else { '' }
+            "<details class='$($state -replace '\W', '')'$open><summary><b>$(ConvertTo-SafeHtml $r.Title)</b> <span class='$($r.Severity)'>$($r.Severity)</span> <small>$($r.Id)</small><br><span class='evidence'>$(ConvertTo-SafeHtml $r.Evidence)</span></summary><p>$(ConvertTo-SafeHtml $r.Why)</p>$fix</details>"
         }
     }
     $score = if ($null -eq $Report.Score) { 'none' } else { $Report.Score }
@@ -673,7 +675,7 @@ function Get-HtmlReport([object[]] $Results, $Report) {
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>Rampart: $(ConvertTo-Html $Report.Computer)</title>
+<title>Rampart: $(ConvertTo-SafeHtml $Report.Computer)</title>
 <style>
 :root{color-scheme:light dark;--text:#1d2733;--soft:#5b6875;--line:#d5dce3;--page:#fff;--fail:#b3261e;--unknown:#8a5a00;--pass:#1b6e3c}
 @media(prefers-color-scheme:dark){:root{--text:#e4eaf0;--soft:#9fadba;--line:#36424e;--page:#161d25;--fail:#ff8a80;--unknown:#e9b64d;--pass:#74cf96}}
@@ -686,8 +688,8 @@ details.fail{border-left-color:var(--fail)}details.unknown{border-left-color:var
 .high{color:var(--fail);font-weight:600}.note{border:1px solid var(--unknown);padding:.6rem .9rem}
 pre{overflow-x:auto;border:1px solid var(--line);padding:.7rem;font:14px/1.45 Consolas,monospace}
 </style></head><body>
-<h1>$(ConvertTo-Html $Report.Computer)</h1>
-<div class="meta">$(ConvertTo-Html $Report.System), checked $(ConvertTo-Html $Report.Time) with Rampart $RampartVersion</div>
+<h1>$(ConvertTo-SafeHtml $Report.Computer)</h1>
+<div class="meta">$(ConvertTo-SafeHtml $Report.System), checked $(ConvertTo-SafeHtml $Report.Time) with Rampart $RampartVersion</div>
 <div class="score">$score<small> of 100</small></div>
 <div class="meta">$(Get-Counts $Results)</div>
 $note
@@ -697,7 +699,7 @@ $($sections -join "`n")
 "@
 }
 
-function ConvertTo-HtmlLines([string[]] $Lines) { ($Lines | ForEach-Object { ConvertTo-Html $_ }) -join "`n" }
+function ConvertTo-SafeHtmlLines([string[]] $Lines) { ($Lines | ForEach-Object { ConvertTo-SafeHtml $_ }) -join "`n" }
 
 function Save-Text([string] $Path, [string[]] $Lines) {
     # Windows PowerShell reads scripts without a byte order mark in the local code page.

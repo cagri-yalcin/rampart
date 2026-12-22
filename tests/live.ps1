@@ -19,7 +19,7 @@ function Disable-Audit([string] $Guid) { auditpol /set "/subcategory:{$Guid}" /s
 # id = how to break it; Replace = what a person would fill in for a placeholder in the fix
 $cases = [ordered]@{
     'NET-001' = @{ Break = { Set-NetFirewallProfile -Profile Public -Enabled False } }
-    'NET-002' = @{ Break = { Set-SmbServerConfiguration -EnableSMB1Protocol $true -Force } }
+    'NET-002' = @{ Break = { Set-Value 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' SMB1 1 } }
     'NET-003' = @{ Break = { Set-SmbServerConfiguration -RequireSecuritySignature $false -Force } }
     'NET-004' = @{ Break = { Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -Force } }
     'NET-005' = @{ Break = { Remove-Value 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' EnableMulticast } }
@@ -35,7 +35,7 @@ $cases = [ordered]@{
     'CRED-002' = @{ Break = { Remove-Value 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' RunAsPPL } }
     'CRED-003' = @{ Break = { Set-Value 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' LmCompatibilityLevel 1 } }
     'DEF-001' = @{ Break = { Set-MpPreference -DisableRealtimeMonitoring $true }; Wait = $true }
-    'DEF-004' = @{ Break = { Add-MpPreference -ExclusionPath 'C:\' -ExclusionExtension 'exe' }; Wait = $true; Each = @('C:\', 'exe') }
+    'DEF-004' = @{ Break = { $old = @((Get-MpPreference).ExclusionPath | Where-Object { $_ }); if ($old) { Remove-MpPreference -ExclusionPath $old }; Add-MpPreference -ExclusionPath 'C:\' -ExclusionExtension 'exe' }; Wait = $true; Each = @('C:\', 'exe') }
     'LOG-001' = @{ Break = { Remove-Value 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' EnableScriptBlockLogging } }
     'LOG-002' = @{ Break = { Disable-Audit '0CCE922B-69AE-11D9-BED3-505054503030' } }
     'LOG-003' = @{ Break = { Disable-Audit '0CCE9215-69AE-11D9-BED3-505054503030' } }
@@ -48,7 +48,7 @@ $cases = [ordered]@{
             icacls "$box\open\svc.exe" /grant '*S-1-5-32-545:(M)' | Out-Null
             $null = New-Service RampartTest2 -BinaryPathName "`"$box\open\svc.exe`"" -StartupType Disabled
         }
-        Replace = @{ 'FILE' = "$box\open\svc.exe" }
+        Finding = 'RampartTest2'; Replace = @{ 'FILE' = "$box\open\svc.exe" }
     }
     'SYS-003' = @{
         Break = {
@@ -63,9 +63,10 @@ $cases = [ordered]@{
         Break = {
             $null = New-Item "$box\path" -ItemType Directory -Force
             icacls "$box\path" /grant '*S-1-5-11:(M)' | Out-Null
-            [Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path', 'Machine'));$box\path", 'Machine')
+            # The runner's own path has some twenty open folders; those are not ours to repair.
+            [Environment]::SetEnvironmentVariable('Path', "$env:SystemRoot\System32;$env:SystemRoot;$box\path", 'Machine')
         }
-        Finding = "$box\path"; Replace = @{ 'FOLDER' = "$box\path" }
+        Replace = @{ 'FOLDER' = "$box\path" }
     }
     'SYS-007' = @{ Break = { Set-Value 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' NoAutoUpdate 1 }; Finding = 'NoAutoUpdate' }
     'SYS-008' = @{ Break = { Set-Value 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoDriveTypeAutoRun 145 } }

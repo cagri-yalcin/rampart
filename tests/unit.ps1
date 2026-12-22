@@ -202,6 +202,7 @@ Test 'disk encryption and secure start' {
 Test 'updates' {
     $script:pc.LastUpdate = (Get-Date).ToUniversalTime().AddDays(-60); Expect 'SYS-007' 'fail' '60 days ago'
     $script:pc.LastUpdate = $null; Expect 'SYS-007' 'unknown'
+    $script:pc.LastUpdate = [datetime] '1601-01-01'; Expect 'SYS-007' 'unknown' 'does not say'
     Reg 'SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU|NoAutoUpdate' 1; Expect 'SYS-007' 'fail' 'policy'
 }
 Test 'choosing checks' {

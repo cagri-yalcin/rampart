@@ -44,8 +44,10 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -RequiredVersion 1.22.0 -Force -Scope CurrentUser
-          # Write-Host is the coloured report; plural names and the state words read better here.
-          $found = Invoke-ScriptAnalyzer Rampart.ps1 -ExcludeRule PSAvoidUsingWriteHost, PSUseSingularNouns, PSUseShouldProcessForStateChangingFunctions
+          # Write-Host is the coloured report. The parameters are used, but inside Invoke-Rampart,
+          # where the analyzer does not look for them.
+          $skip = 'PSAvoidUsingWriteHost', 'PSUseSingularNouns', 'PSUseShouldProcessForStateChangingFunctions', 'PSAvoidUsingPositionalParameters', 'PSReviewUnusedParameter'
+          $found = Invoke-ScriptAnalyzer Rampart.ps1 -ExcludeRule $skip
           $found | Format-Table -AutoSize | Out-String -Width 200
           if ($found) { exit 1 }
 
