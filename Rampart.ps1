@@ -663,6 +663,7 @@ function Get-HtmlReport([object[]] $Results, $Report) {
         $group = @(Get-Sorted $Results | Where-Object State -eq $state)
         if (-not $group) { continue }
         "<h2>$($names[$state]) ($($group.Count))</h2>"
+        if ($state -eq 'fail') { "<p class='meta'>Each title says how it should be, the line below it how it is.</p>" }
         foreach ($r in $group) {
             $open = if ($state -eq 'fail' -and $r.Severity -eq 'high') { ' open' } else { '' }
             $fix = if ($state -eq 'fail') { "<p>To change it:</p><pre>$(ConvertTo-SafeHtmlLines $r.Fix)</pre>" } else { '' }
@@ -686,7 +687,7 @@ small,.evidence,.meta{color:var(--soft)}.evidence{overflow-wrap:anywhere}
 details{border-top:1px solid var(--line);border-left:4px solid var(--soft);padding:.6rem .9rem}summary{cursor:pointer;list-style-position:outside;margin-left:1rem}
 details.fail{border-left-color:var(--fail)}details.unknown{border-left-color:var(--unknown)}details.pass{border-left-color:var(--pass)}
 .high{color:var(--fail);font-weight:600}.note{border:1px solid var(--unknown);padding:.6rem .9rem}
-pre{overflow-x:auto;border:1px solid var(--line);padding:.7rem;font:14px/1.45 Consolas,monospace}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);padding:.7rem;font:14px/1.45 Consolas,monospace}
 </style></head><body>
 <h1>$(ConvertTo-SafeHtml $Report.Computer)</h1>
 <div class="meta">$(ConvertTo-SafeHtml $Report.System), checked $(ConvertTo-SafeHtml $Report.Time) with Rampart $RampartVersion</div>
