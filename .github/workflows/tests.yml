@@ -1,0 +1,61 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: ${{ matrix.os }}, ${{ matrix.shell == 'pwsh' && 'PowerShell 7' || 'Windows PowerShell 5.1' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+        shell: [pwsh, powershell]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Checks and reports with invented computers
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/unit.ps1
+        shell: cmd
+      - name: Audit this runner as it is
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File Rampart.ps1 -All -Out report
+        shell: cmd
+      - name: Break, notice, fix, for every check that can be tried
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/live.ps1
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.os }}-${{ matrix.shell }}
+          path: report
+
+  linux:
+    name: ubuntu, unit tests and analyzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pwsh -NoProfile -File tests/unit.ps1
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.22.0 -Force -Scope CurrentUser
+          # Write-Host is the coloured report; plural names and the state words read better here.
+          $found = Invoke-ScriptAnalyzer Rampart.ps1 -ExcludeRule PSAvoidUsingWriteHost, PSUseSingularNouns, PSUseShouldProcessForStateChangingFunctions
+          $found | Format-Table -AutoSize | Out-String -Width 200
+          if ($found) { exit 1 }
+
+  secrets:
+    name: no secrets in history (LeakHound)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: cagri-yalcin/leakhound@v0.1.0
+        with:
+          history: "true"
