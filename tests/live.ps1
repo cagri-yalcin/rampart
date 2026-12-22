@@ -16,10 +16,10 @@ function Set-Value([string] $Key, [string] $Name, $Value, [string] $Type = 'DWor
 function Remove-Value([string] $Key, [string] $Name) { Remove-ItemProperty $Key $Name -ErrorAction SilentlyContinue }
 function Disable-Audit([string] $Guid) { auditpol /set "/subcategory:{$Guid}" /success:disable /failure:disable | Out-Null }
 
+# NET-002 is missing here: the runners do not have SMB 1 installed, so it cannot be switched on.
 # id = how to break it; Replace = what a person would fill in for a placeholder in the fix
 $cases = [ordered]@{
     'NET-001' = @{ Break = { Set-NetFirewallProfile -Profile Public -Enabled False } }
-    'NET-002' = @{ Break = { Set-Value 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' SMB1 1 } }
     'NET-003' = @{ Break = { Set-SmbServerConfiguration -RequireSecuritySignature $false -Force } }
     'NET-004' = @{ Break = { Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -Force } }
     'NET-005' = @{ Break = { Remove-Value 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' EnableMulticast } }
